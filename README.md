@@ -35,7 +35,7 @@ python src/cli.py --season 2027
 python -m streamlit run src/app.py
 ~~~
 
-Questions default to 2026. Set a different default with --season in the CLI or **Default season** in Streamlit. A year named in a question takes priority. Mention both years to compare them.
+Questions default to 2026. Set a different default with --season in the CLI or **Regulation year** in Streamlit. A year named in a question takes priority. Mention both years to compare them.
 
 - What is the wheelbase limit?
 - How is the compression ratio measured under the 2027 rules?

@@ -43,13 +43,13 @@ if "messages" not in st.session_state:
 
 with st.sidebar:
     season = st.selectbox(
-        "Default season",
+        "Regulation year",
         options=list(RULEBOOKS),
         index=list(RULEBOOKS).index(DEFAULT_SEASON),
         help="A year named in your question takes priority.",
     )
     rulebook = RULEBOOKS[season]
-    st.markdown(f"[{rulebook.title}]({rulebook.url})")
+    st.markdown(f"[View FIA Rulebook (PDF)]({rulebook.url})")
     if st.button("Clear Chat"):
         st.session_state.messages = []
 
