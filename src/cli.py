@@ -1,36 +1,22 @@
-import sys
-import os
-from dotenv import load_dotenv
+import argparse
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.markdown import Markdown
 from rich.rule import Rule
 
-# Add current directory to path
-sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from rag_agent import F1RAGAgent
-
-load_dotenv()
+from regulations import APP_NAME, DEFAULT_SEASON, RULEBOOKS, source_title, source_url
 
 console = Console()
 
-def run_cli():
+def run_cli(season: int = DEFAULT_SEASON):
     console.print(Panel.fit(
-        "[bold red]2026 F1 Spec RAG Agent[/bold red]\n"
-        "Ask technical questions about the 2026 FIA Technical Regulations.",
+        f"[bold red]{APP_NAME}[/bold red]\n"
+        f"Default season: {season}. Mention 2026 or 2027 to select a season, or both to compare.",
         title="Welcome", border_style="red"
     ))
-    
-    # Check if vector db exists
-    if not os.path.exists("vector_db"):
-        console.print("[yellow]Warning: Vector database not found. Please run 'python src/ingestion.py' first.[/yellow]")
-        return
-
-    try:
-        agent = F1RAGAgent()
-    except Exception as e:
-        console.print(f"[red]Error initializing RAG agent: {e}[/red]")
-        return
+    agent = F1RAGAgent()
 
     while True:
         try:
@@ -44,19 +30,17 @@ def run_cli():
                 continue
 
             with console.status("[bold green]Analyzing regulations and generating answer...[/bold green]"):
-                response = agent.query(question)
+                response = agent.query(question, season=season)
             
             console.print("\n", Rule(title="[bold yellow]Answer[/bold yellow]", style="yellow"))
             console.print(Markdown(response["answer"]))
             
-            console.print("\n", Rule(title="[bold blue]Source Context[/bold blue]", style="blue"))
-            for i, doc in enumerate(response["context"][:3]): # Show top 3 sources
-                page_num = doc.metadata.get('page', 'N/A')
-                if isinstance(page_num, int):
-                    page_num += 1
-                console.print(f"[bold blue]Source {i+1} (Page {page_num}):[/bold blue]")
-                console.print(f"[italic]{doc.page_content[:300]}...[/italic]")
-                console.print("-" * 20)
+            if response["context"]:
+                console.print("\n", Rule(title="[bold blue]Source Context[/bold blue]", style="blue"))
+                for doc in response["context"][:3]:
+                    console.print(source_title(doc.metadata), style="bold blue")
+                    console.print(source_url(doc.metadata), soft_wrap=True, markup=False)
+                    console.print(doc.page_content[:300], style="italic", markup=False)
 
             if response.get("skill_active"):
                 console.print("\n", Rule(title="[bold magenta]Live Web Sources[/bold magenta]", style="magenta"))
@@ -71,11 +55,13 @@ def run_cli():
                         console.print(f"[italic]{source['snippet']}[/italic]")
                         console.print("-" * 20)
 
-        except KeyboardInterrupt:
+        except (EOFError, KeyboardInterrupt):
             console.print("\n[green]Goodbye![/green]")
             break
         except Exception as e:
             console.print(f"[red]An error occurred: {e}[/red]")
 
 if __name__ == "__main__":
-    run_cli()
+    parser = argparse.ArgumentParser(description=APP_NAME)
+    parser.add_argument("--season", type=int, choices=RULEBOOKS, default=DEFAULT_SEASON)
+    run_cli(parser.parse_args().season)

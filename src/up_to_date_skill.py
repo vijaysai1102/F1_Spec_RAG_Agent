@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 
 import requests
 
+from regulations import SEASON_PATTERN
+
 
 @dataclass
 class WebSource:
@@ -47,6 +49,7 @@ class UpToDateAnswerSkill:
         "today",
         "this week",
         "this month",
+        "this season",
         "this year",
         "update",
         "updated",
@@ -106,16 +109,16 @@ class UpToDateAnswerSkill:
 
     def should_activate(self, question: str) -> bool:
         lowered = question.lower()
-        return any(term in lowered for term in self.LIVE_SIGNAL_TERMS)
+        return any(re.search(rf"\b{term}\b", lowered) for term in self.LIVE_SIGNAL_TERMS)
 
-    def run(self, question: str, max_results: int = 5) -> SkillResult:
+    def run(self, question: str, max_results: int = 5, *, seasons: tuple[int, ...] = ()) -> SkillResult:
         generated_at_utc = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         if not self.should_activate(question):
             return SkillResult(active=False, generated_at_utc=generated_at_utc, sources=[])
 
-        sources = self._search_authoritative_feeds(question, max_results=max_results)
+        sources = self._search_authoritative_feeds(question, max_results=max_results, seasons=seasons)
         if not sources:
-            sources = self._search_duckduckgo_related(question, max_results=max_results)
+            sources = self._search_duckduckgo_related(question, max_results=max_results, seasons=seasons)
 
         error = None
         if not sources:
@@ -127,8 +130,10 @@ class UpToDateAnswerSkill:
             error=error,
         )
 
-    def _search_authoritative_feeds(self, question: str, max_results: int) -> List[WebSource]:
-        question_tokens = self._tokenize(question)
+    def _search_authoritative_feeds(
+        self, question: str, max_results: int, seasons: tuple[int, ...]
+    ) -> List[WebSource]:
+        question_tokens = self._tokenize(question) - set(SEASON_PATTERN.findall(question))
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(days=self.MAX_SOURCE_AGE_DAYS)
         relevant_candidates: List[tuple[float, WebSource]] = []
@@ -148,7 +153,7 @@ class UpToDateAnswerSkill:
             for source in self._parse_rss_sources(response.text):
                 if self._is_blocked_domain(source.url):
                     continue
-                if not self._is_f1_article(source):
+                if not self._is_f1_article(source) or not self._matches_seasons(source, seasons):
                     continue
                 published_at = self._extract_published_at(source.snippet)
                 if published_at and published_at < cutoff:
@@ -160,7 +165,7 @@ class UpToDateAnswerSkill:
                 if self._is_relevant(source, question_tokens):
                     relevant_candidates.append((base_score + overlap, source))
 
-        candidates = relevant_candidates if relevant_candidates else fallback_candidates
+        candidates = relevant_candidates if seasons or relevant_candidates else fallback_candidates
         candidates.sort(key=lambda item: item[0], reverse=True)
         deduped: List[WebSource] = []
         seen_urls = set()
@@ -174,8 +179,11 @@ class UpToDateAnswerSkill:
                 break
         return deduped
 
-    def _search_duckduckgo_related(self, question: str, max_results: int) -> List[WebSource]:
-        query = quote_plus(f"Formula 1 latest {question}")
+    def _search_duckduckgo_related(
+        self, question: str, max_results: int, seasons: tuple[int, ...]
+    ) -> List[WebSource]:
+        years = " ".join(str(year) for year in seasons if str(year) not in question)
+        query = quote_plus(f"Formula 1 latest {question} {years}".strip())
         endpoint = self.DUCKDUCKGO_ENDPOINT.format(query=query)
         try:
             response = requests.get(
@@ -184,12 +192,14 @@ class UpToDateAnswerSkill:
                 headers=self.REQUEST_HEADERS,
             )
             response.raise_for_status()
-        except requests.RequestException:
+            payload = response.json()
+        except (requests.RequestException, ValueError):
             return []
 
-        payload = response.json()
+        if not isinstance(payload, dict):
+            return []
         related_topics = payload.get("RelatedTopics") or []
-        question_tokens = self._tokenize(question)
+        question_tokens = self._tokenize(question) - set(SEASON_PATTERN.findall(question))
         sources: List[WebSource] = []
 
         for topic in related_topics:
@@ -212,12 +222,19 @@ class UpToDateAnswerSkill:
                 if self._is_blocked_domain(url):
                     continue
                 source = WebSource(title=self._derive_title(url), url=url, snippet=text)
-                if not self._is_f1_article(source):
+                if not self._is_f1_article(source) or not self._matches_seasons(source, seasons):
                     continue
                 if not self._is_relevant(source, question_tokens):
                     continue
                 sources.append(source)
         return sources
+
+    @staticmethod
+    def _matches_seasons(source: WebSource, seasons: tuple[int, ...]) -> bool:
+        # RSS publication dates describe freshness, so only use the headline and article summary.
+        summary = source.snippet.split(" | ", 1)[-1] if " | " in source.snippet else source.snippet
+        years = {int(year) for year in SEASON_PATTERN.findall(f"{source.title} {summary}")}
+        return not seasons or not years or bool(years.intersection(seasons))
 
     def _parse_rss_sources(self, xml_text: str) -> List[WebSource]:
         try:

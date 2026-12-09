@@ -1,4 +1,6 @@
 .env
+.venv/
+data/downloads/
 vector_db/
 __pycache__/
 *.pyc
